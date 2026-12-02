@@ -6,6 +6,7 @@
 // que SharedArrayBuffer / WebAssembly threads fonctionnent.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+use cef::rc::Rc;
 use cef::*;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -288,8 +289,8 @@ wrap_window_delegate! {
     impl WindowDelegate {
         fn on_window_created(&self, window: Option<&mut Window>) {
             if let Some(window) = window {
-                let mut view = self.browser_view.clone();
-                window.add_child_view(Some(&mut (&mut view).into()));
+                let mut view: View = (&self.browser_view).into();
+                window.add_child_view(Some(&mut view));
                 window.set_title(Some(&CefString::from("GTA V - Fan Launcher")));
                 window.show();
             }
@@ -352,13 +353,14 @@ fn main() {
         String::new()
     };
 
-    let sandbox = sandbox_info::SandboxInfo::new();
+    // Sandbox désactivée (no_sandbox = 1) : pas d'info de sandbox à passer
+    let sandbox: *mut std::ffi::c_void = std::ptr::null_mut();
     let mut app = LauncherApp::new(url);
 
     let ret = execute_process(
         Some(args.as_main_args()),
         Some(&mut app),
-        sandbox.as_mut_ptr(),
+        sandbox,
     );
     if !is_browser_process {
         // process enfant CEF (GPU, renderer...) : terminé
@@ -376,7 +378,7 @@ fn main() {
         Some(args.as_main_args()),
         Some(&settings),
         Some(&mut app),
-        sandbox.as_mut_ptr(),
+        sandbox,
     );
     assert_eq!(ok, 1, "Échec d'initialisation de CEF");
 
