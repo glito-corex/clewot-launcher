@@ -275,12 +275,6 @@ wrap_client! {
     impl Client {}
 }
 
-wrap_browser_view_delegate! {
-    struct LauncherBrowserViewDelegate;
-    impl ViewDelegate {}
-    impl BrowserViewDelegate {}
-}
-
 wrap_window_delegate! {
     struct LauncherWindowDelegate {
         browser_view: BrowserView,
@@ -317,14 +311,13 @@ wrap_browser_process_handler! {
         fn on_context_initialized(&self) {
             let mut client = LauncherClient::new();
             let url = CefString::from(self.url.as_str());
-            let mut delegate = LauncherBrowserViewDelegate::new();
             let browser_view = browser_view_create(
                 Some(&mut client),
                 Some(&url),
                 Some(&BrowserSettings::default()),
                 None,
                 None,
-                Some(&mut delegate),
+                None::<&mut BrowserViewDelegate>,
             );
             if let Some(bv) = browser_view {
                 let mut wd = LauncherWindowDelegate::new(bv);
