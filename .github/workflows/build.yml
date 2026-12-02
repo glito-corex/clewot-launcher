@@ -23,7 +23,7 @@ jobs:
 
       # Télécharge CEF (binaires Chromium) - version alignée sur la crate `cef` (141)
       - name: Installer export-cef-dir
-        run: cargo install export-cef-dir --version "141" --force
+        run: cargo install export-cef-dir --version "^141" --force
 
       - name: Télécharger CEF
         shell: pwsh
