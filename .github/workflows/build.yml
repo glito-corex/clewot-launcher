@@ -39,8 +39,18 @@ jobs:
           Copy-Item target\release\gta5-launcher.exe dist\
           # Fichiers CEF nécessaires à côté de l'exe
           Copy-Item "$env:CEF_PATH\*" dist\ -Recurse -Force
-          # Config par défaut (le dossier du jeu se règle localement)
-          '{ "game_dir": "game", "entry": "game.html", "port": 47831 }' | Out-File -Encoding utf8 dist\launcher.json
+          # --- Nettoyage : on retire tout ce qui ne sert pas à l'exécution ---
+          # fichiers de développement CEF
+          foreach ($n in 'include','cmake','libcef_dll','archive.json','bootstrap.exe','bootstrapc.exe') {
+            Remove-Item "dist\$n" -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          Get-ChildItem dist -Include *.lib,*.exp,*.pdb,*.txt -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue
+          # langues : on garde uniquement le français et l'anglais
+          if (Test-Path dist\locales) {
+            Get-ChildItem dist\locales | Where-Object { $_.Name -notin 'fr.pak','en-US.pak' } | Remove-Item -Force
+          }
+          # Config par défaut : le launcher posé dans le dossier du jeu le trouve tout seul
+          '{ "game_dir": ".", "entry": "game.html", "port": 47831 }' | Out-File -Encoding ascii dist\launcher.json
           Get-ChildItem dist | Select-Object Name, Length
 
       - name: Zip

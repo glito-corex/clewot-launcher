@@ -8,13 +8,45 @@
 
 use cef::rc::Rc;
 use cef::*;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::thread;
 
 const INDEX_HTML: &str = include_str!("../ui/index.html");
+
+// ---------------------------------------------------------------------------
+// Dossiers + logs
+// ---------------------------------------------------------------------------
+
+fn launcher_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Dossier de données (cache CEF, logs) : %LOCALAPPDATA%\GTA5Launcher
+/// -> toujours inscriptible, et garde le dossier du jeu propre.
+fn data_dir() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(launcher_dir);
+    let dir = base.join("GTA5Launcher");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn log(msg: &str) {
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data_dir().join("launcher.log"))
+    {
+        let _ = writeln!(f, "{}", msg);
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Config (launcher.json à côté de l'exe)
@@ -27,30 +59,32 @@ struct Config {
     port: u16,
 }
 
-fn launcher_dir() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
 fn read_config() -> Config {
     let base = launcher_dir();
     let path = base.join("launcher.json");
     if !path.exists() {
-        let default = "{\n  \"game_dir\": \"game\",\n  \"entry\": \"game.html\",\n  \"port\": 47831\n}\n";
+        let default = "{\n  \"game_dir\": \".\",\n  \"entry\": \"game.html\",\n  \"port\": 47831\n}\n";
         let _ = std::fs::write(&path, default);
     }
     let text = std::fs::read_to_string(&path).unwrap_or_default();
-    let v: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::json!({}));
-    let dir = v["game_dir"].as_str().unwrap_or("game");
+    // tolère un BOM UTF-8 éventuel
+    let text = text.trim_start_matches('\u{feff}');
+    let v: serde_json::Value = serde_json::from_str(text).unwrap_or(serde_json::json!({}));
+
+    let entry = v["entry"].as_str().unwrap_or("game.html").to_string();
+    let dir = v["game_dir"].as_str().unwrap_or(".");
     let mut game_dir = PathBuf::from(dir);
     if game_dir.is_relative() {
         game_dir = base.join(game_dir);
     }
+    // Si la page du jeu n'est pas là mais qu'elle est à côté de l'exe
+    // (launcher posé directement dans le dossier du jeu), on l'utilise.
+    if !game_dir.join(&entry).is_file() && base.join(&entry).is_file() {
+        game_dir = base.clone();
+    }
     Config {
         game_dir,
-        entry: v["entry"].as_str().unwrap_or("game.html").to_string(),
+        entry,
         port: v["port"].as_u64().unwrap_or(47831) as u16,
     }
 }
@@ -109,8 +143,11 @@ fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() + 0 && i + 2 <= b.len() - 1 {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+        if b[i] == b'%' && i + 2 < b.len() {
+            let hex = std::str::from_utf8(&b[i + 1..i + 3])
+                .ok()
+                .and_then(|h| u8::from_str_radix(h, 16).ok());
+            if let Some(v) = hex {
                 out.push(v);
                 i += 3;
                 continue;
@@ -239,7 +276,8 @@ fn handle(mut stream: TcpStream, cfg: Config) {
             let body = serde_json::json!({
                 "found": found,
                 "dir": cfg.game_dir.to_string_lossy(),
-                "entry": cfg.entry
+                "entry": cfg.entry,
+                "version": env!("CARGO_PKG_VERSION")
             })
             .to_string();
             send_simple(&mut stream, "200 OK", "application/json", body.as_bytes())
@@ -265,6 +303,60 @@ fn start_server(cfg: Config) -> u16 {
         }
     });
     port
+}
+
+// ---------------------------------------------------------------------------
+// Optimisation Chromium : switches de ligne de commande
+// ---------------------------------------------------------------------------
+
+/// Fonctions Chromium inutiles pour un launcher/jeu local.
+const SWITCHES: &[&str] = &[
+    "no-first-run",
+    "disable-extensions",
+    "disable-component-extensions-with-background-pages",
+    "disable-component-update",
+    "disable-background-networking",
+    "disable-sync",
+    "disable-translate",
+    "disable-default-apps",
+    "disable-breakpad",
+    "disable-crash-reporter",
+    "disable-client-side-phishing-detection",
+    "disable-domain-reliability",
+    "disable-print-preview",
+    "disable-speech-api",
+    "disable-notifications",
+    "disable-plugins",
+    "disable-prompt-on-repost",
+    "disable-site-isolation-trials",
+    "metrics-recording-only",
+    "no-pings",
+    "no-default-browser-check",
+    // Jeu : pas de ralentissement quand la fenêtre est masquée/recouverte
+    "disable-renderer-backgrounding",
+    "disable-backgrounding-occluded-windows",
+    "disable-ipc-flooding-protection",
+];
+
+const VALUE_SWITCHES: &[(&str, &str)] = &[
+    (
+        "disable-features",
+        "Translate,TranslateUI,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,AutofillServerCommunication,CalculateNativeWinOcclusion,BackForwardCache,Prerender2,IsolateOrigins,site-per-process,InterestFeedContentSuggestions,PrivacySandboxSettings4",
+    ),
+    // Un seul process renderer = moins de mémoire
+    ("renderer-process-limit", "1"),
+    // Audio du jeu sans clic préalable
+    ("autoplay-policy", "no-user-gesture-required"),
+    ("log-severity", "disable"),
+];
+
+fn apply_switches(cl: &mut CommandLine) {
+    for s in SWITCHES {
+        cl.append_switch(Some(&CefString::from(*s)));
+    }
+    for (k, v) in VALUE_SWITCHES {
+        cl.append_switch_with_value(Some(&CefString::from(*k)), Some(&CefString::from(*v)));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -301,6 +393,16 @@ wrap_window_delegate! {
         fn can_close(&self, _window: Option<&mut Window>) -> i32 {
             1
         }
+        // Boutons réduire / agrandir + redimensionnement
+        fn can_resize(&self, _window: Option<&mut Window>) -> i32 {
+            1
+        }
+        fn can_maximize(&self, _window: Option<&mut Window>) -> i32 {
+            1
+        }
+        fn can_minimize(&self, _window: Option<&mut Window>) -> i32 {
+            1
+        }
     }
 }
 
@@ -310,6 +412,7 @@ wrap_browser_process_handler! {
     }
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
+            log("CEF: contexte initialisé, création de la fenêtre");
             let mut client = LauncherClient::new();
             let url = CefString::from(self.url.as_str());
             let browser_view = browser_view_create(
@@ -323,6 +426,8 @@ wrap_browser_process_handler! {
             if let Some(bv) = browser_view {
                 let mut wd = LauncherWindowDelegate::new(bv);
                 window_create_top_level(Some(&mut wd));
+            } else {
+                log("ERREUR: browser_view_create a retourné None");
             }
         }
     }
@@ -333,6 +438,15 @@ wrap_app! {
         url: String,
     }
     impl App {
+        fn on_before_command_line_processing(
+            &self,
+            _process_type: Option<&CefString>,
+            command_line: Option<&mut CommandLine>,
+        ) {
+            if let Some(cl) = command_line {
+                apply_switches(cl);
+            }
+        }
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
             Some(LauncherBrowserProcessHandler::new(self.url.clone()))
         }
@@ -340,6 +454,11 @@ wrap_app! {
 }
 
 fn main() {
+    // Application "windows" = pas de console : on garde une trace des plantages
+    std::panic::set_hook(Box::new(|info| {
+        log(&format!("PANIC: {}", info));
+    }));
+
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
 
     let args = args::Args::new();
@@ -348,7 +467,14 @@ fn main() {
 
     // Le serveur local ne démarre que dans le process principal
     let url = if is_browser_process {
-        format!("http://127.0.0.1:{}/__launcher/", start_server(read_config()))
+        let cfg = read_config();
+        log(&format!(
+            "Démarrage - exe: {} | game_dir: {} | entry: {}",
+            launcher_dir().display(),
+            cfg.game_dir.display(),
+            cfg.entry
+        ));
+        format!("http://127.0.0.1:{}/__launcher/", start_server(cfg))
     } else {
         String::new()
     };
@@ -367,10 +493,15 @@ fn main() {
         std::process::exit(ret);
     }
 
-    let cache = launcher_dir().join("cef_cache");
+    // IMPORTANT : cache_path doit être défini, sinon CEF reste en mémoire
+    // et le jeu perd ses sauvegardes (localStorage / IndexedDB) à chaque fermeture.
+    let root = data_dir().join("cache");
+    let profile = root.join("default");
+    let _ = std::fs::create_dir_all(&profile);
     let settings = Settings {
         no_sandbox: 1,
-        root_cache_path: CefString::from(cache.to_string_lossy().as_ref()),
+        root_cache_path: CefString::from(root.to_string_lossy().as_ref()),
+        cache_path: CefString::from(profile.to_string_lossy().as_ref()),
         ..Default::default()
     };
 
@@ -380,8 +511,14 @@ fn main() {
         Some(&mut app),
         sandbox,
     );
-    assert_eq!(ok, 1, "Échec d'initialisation de CEF");
+    if ok != 1 {
+        log("ERREUR: échec d'initialisation de CEF (une autre instance tourne déjà ?)");
+        std::process::exit(1);
+    }
 
     run_message_loop();
     shutdown();
+    log("Arrêt propre");
+    // Ferme tout (évite les process qui traînent et verrouillent le cache)
+    std::process::exit(0);
 }
