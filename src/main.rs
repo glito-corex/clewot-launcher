@@ -354,7 +354,7 @@ fn main() {
     };
 
     // Sandbox désactivée (no_sandbox = 1) : pas d'info de sandbox à passer
-    let sandbox: *mut std::ffi::c_void = std::ptr::null_mut();
+    let sandbox: *mut u8 = std::ptr::null_mut();
     let mut app = LauncherApp::new(url);
 
     let ret = execute_process(
