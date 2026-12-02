@@ -1,0 +1,59 @@
+name: Build launcher
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    env:
+      CEF_PATH: ${{ github.workspace }}\cef
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Télécharge CEF (binaires Chromium) - version alignée sur la crate `cef` (141)
+      - name: Installer export-cef-dir
+        run: cargo install export-cef-dir --version "141" --force
+
+      - name: Télécharger CEF
+        shell: pwsh
+        run: export-cef-dir --force "$env:CEF_PATH"
+
+      - name: Compiler le launcher
+        run: cargo build --release
+
+      - name: Assembler le dossier final
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\gta5-launcher.exe dist\
+          # Fichiers CEF nécessaires à côté de l'exe
+          Copy-Item "$env:CEF_PATH\*" dist\ -Recurse -Force
+          # Config par défaut (le dossier du jeu se règle localement)
+          '{ "game_dir": "game", "entry": "game.html", "port": 47831 }' | Out-File -Encoding utf8 dist\launcher.json
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path dist\* -DestinationPath gta5-launcher-windows.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gta5-launcher-windows
+          path: gta5-launcher-windows.zip
+
+      - name: Publier la release (sur tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: gta5-launcher-windows.zip

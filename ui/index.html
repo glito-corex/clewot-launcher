@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Fan Launcher</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --accent:#7bd36b; --bg:#0b0f14; --panel:rgba(12,18,26,.72); --text:#e8eef5; --muted:#8a97a6; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html,body { height:100%; overflow:hidden; font-family:"Segoe UI",system-ui,sans-serif; color:var(--text); background:var(--bg); user-select:none; }
+  .bg { position:fixed; inset:0;
+    background:
+      radial-gradient(1200px 500px at 70% 110%, #ff7a3d55, transparent 60%),
+      radial-gradient(900px 500px at 10% 0%, #3d8bff44, transparent 60%),
+      linear-gradient(180deg,#101a2b 0%,#2a1f3d 55%,#7a3a3a 100%); }
+  .skyline { position:fixed; left:0; right:0; bottom:0; height:46%; }
+  .skyline svg { width:100%; height:100%; display:block; }
+  .wrap { position:relative; height:100%; display:flex; flex-direction:column; padding:36px 48px; }
+  header { display:flex; align-items:center; justify-content:space-between; }
+  .brand { font-weight:800; letter-spacing:.35em; font-size:14px; color:var(--muted); }
+  .badge { font-size:11px; letter-spacing:.2em; padding:6px 12px; border:1px solid #ffffff30; border-radius:99px; color:var(--muted); background:#00000040; }
+  main { flex:1; display:flex; flex-direction:column; justify-content:center; }
+  h1 { font-size:76px; font-weight:900; line-height:.95; letter-spacing:-.02em; text-shadow:0 8px 40px #000a; }
+  h1 span { color:var(--accent); }
+  .sub { margin-top:14px; color:var(--muted); font-size:16px; max-width:520px; line-height:1.5; }
+  .actions { margin-top:36px; display:flex; align-items:center; gap:18px; }
+  button#play { background:var(--accent); color:#0b140a; border:0; padding:18px 54px; font-size:20px; font-weight:800; letter-spacing:.12em; border-radius:6px; cursor:pointer; transition:transform .12s, box-shadow .12s, filter .12s; box-shadow:0 10px 30px #7bd36b44; }
+  button#play:hover { transform:translateY(-2px); filter:brightness(1.08); box-shadow:0 14px 40px #7bd36b66; }
+  button#play:active { transform:translateY(0); }
+  button#play:disabled { background:#3a4350; color:#8a97a6; box-shadow:none; cursor:not-allowed; transform:none; }
+  .status { display:flex; align-items:center; gap:10px; font-size:14px; padding:12px 16px; background:var(--panel); border-radius:6px; backdrop-filter:blur(6px); }
+  .dot { width:10px; height:10px; border-radius:50%; background:#777; }
+  .dot.ok { background:var(--accent); box-shadow:0 0 10px var(--accent); }
+  .dot.ko { background:#ff5d5d; box-shadow:0 0 10px #ff5d5d; }
+  #msg { margin-top:16px; min-height:20px; font-size:13px; color:var(--muted); }
+  footer { font-size:11px; color:#ffffff66; letter-spacing:.05em; }
+</style>
+</head>
+<body>
+<div class="bg"></div>
+<div class="skyline">
+  <svg viewBox="0 0 1200 300" preserveAspectRatio="none">
+    <g fill="#0a0d14">
+      <path d="M0 300V190h40v-30h50v60h30V130h60v90h40v-50h70v80h40V110h50v120h50v-70h60v90h40V150h70v70h50v-90h60v110h40v-60h70v100h50V120h60v130h50v-80h60v60h40V140h50v160z"/>
+    </g>
+    <g fill="#ffd36b" opacity=".55">
+      <rect x="160" y="140" width="6" height="6"/><rect x="176" y="160" width="6" height="6"/>
+      <rect x="430" y="130" width="6" height="6"/><rect x="450" y="170" width="6" height="6"/>
+      <rect x="720" y="150" width="6" height="6"/><rect x="760" y="130" width="6" height="6"/>
+      <rect x="960" y="140" width="6" height="6"/><rect x="1010" y="170" width="6" height="6"/>
+    </g>
+  </svg>
+</div>
+
+<div class="wrap">
+  <header>
+    <div class="brand">FAN LAUNCHER</div>
+    <div class="badge">FAN ART &bull; NON OFFICIEL</div>
+  </header>
+
+  <main>
+    <h1>LOS<br><span>FANTASIA</span></h1>
+    <p class="sub">Un fan game inspiré de l'ambiance GTA V. Projet de fan, sans aucun lien avec Rockstar Games.</p>
+    <div class="actions">
+      <button id="play" disabled>JOUER</button>
+      <div class="status"><span class="dot" id="dot"></span><span id="stxt">Vérification…</span></div>
+    </div>
+    <div id="msg"></div>
+  </main>
+
+  <footer>Fan art non officiel. Ce projet n'est pas affilié à, ni approuvé par Rockstar Games ou Take-Two Interactive.</footer>
+</div>
+
+<script>
+  const play = document.getElementById('play');
+  const dot = document.getElementById('dot');
+  const stxt = document.getElementById('stxt');
+  const msg = document.getElementById('msg');
+
+  async function refresh() {
+    try {
+      const s = await (await fetch('/__launcher/api/status')).json();
+      if (s.found) {
+        dot.className = 'dot ok'; stxt.textContent = 'Jeu prêt (' + s.entry + ')'; play.disabled = false;
+        msg.textContent = '';
+      } else {
+        dot.className = 'dot ko'; stxt.textContent = s.entry + ' introuvable'; play.disabled = true;
+        msg.textContent = 'Dossier cherché : ' + s.dir + ' — règle "game_dir" dans launcher.json.';
+      }
+    } catch (e) { dot.className = 'dot ko'; stxt.textContent = 'Erreur launcher'; }
+  }
+
+  play.addEventListener('click', () => {
+    play.disabled = true; msg.textContent = 'Chargement…';
+    location.href = '/';
+  });
+
+  refresh();
+</script>
+</body>
+</html>

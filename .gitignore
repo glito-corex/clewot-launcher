@@ -1,0 +1,10 @@
+/target
+/cef
+/dist
+*.zip
+*.7z
+cef_cache/
+launcher.json
+# Ne jamais pousser les données du jeu
+game/
+gta5/
