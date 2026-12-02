@@ -3,7 +3,7 @@
 ## Structure
 
 ```
-gta5-launcher/
+clewot-launcher/
 ├── Cargo.toml
 ├── src/main.rs                    # CEF + serveur local + config
 ├── ui/index.html                  # menu du launcher (embarqué dans l'exe)
